@@ -331,10 +331,15 @@ enum Tool: String, CaseIterable, Identifiable {
         switch self {
         case .pan: return "Pan (drag) — scroll or pinch to zoom"
         case .line: return "Measure distance — drag from point to point"
-        case .angle: return "Measure angle — click three points (the second is the vertex)"
+        case .angle: return "Measure angle — mark three points (the second is the vertex)"
         case .circle: return "Measure circle — drag from centre to edge"
         case .rect: return "Measure rectangle — drag corner to corner"
-        case .polygon: return "Measure area — click points, double-click to close"
+        case .polygon:
+            #if os(iOS)
+            return "Measure area — tap each corner, then Finish shape"
+            #else
+            return "Measure area — click points, double-click to close"
+            #endif
         case .marker: return "Count — click to drop numbered markers"
         case .text: return "Add a text note"
         case .calibrate: return "Calibrate — drag along a known length (ruler or stage micrometer)"

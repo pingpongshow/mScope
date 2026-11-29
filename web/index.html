@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' blob: data: file: content: https://appassets.androidplatform.net; media-src 'self' blob: mediastream:; style-src 'self' 'unsafe-inline'; script-src 'self'">
+<title>mScope</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <header id="topbar">
+    <select id="cameraSel" title="Camera / microscope. Choose “No camera” to release the device for other apps."></select>
+    <select id="resSel" title="Resolution" hidden></select>
+    <select id="modeSel" title="Subject mode — a starting look for the kind of specimen you're viewing"></select>
+    <span class="sep"></span>
+    <button id="flipH" class="tog" title="Flip horizontally">⇆</button>
+    <button id="flipV" class="tog" title="Flip vertically">⇅</button>
+    <button id="rotL" title="Rotate 90° left">⟲</button>
+    <button id="rotR" title="Rotate 90° right">⟳</button>
+    <span class="sep"></span>
+    <button id="zoomOut" title="Zoom out">−</button>
+    <span id="zoomLbl">100%</span>
+    <button id="zoomIn" title="Zoom in">+</button>
+    <button id="zoomFit" title="Fit to window">Fit</button>
+    <span class="grow"></span>
+    <button id="freeze" class="tog" title="Freeze the live image. Adjustments still apply to the frozen frame.">Freeze</button>
+    <button id="still" title="Save a still image">Still</button>
+    <button id="record" title="Record video">Record</button>
+    <button id="lapse" title="Time-lapse — interval and output are set in the Capture tab">Lapse</button>
+    <button id="openImg" title="Open an image file">Open</button>
+    <button id="inspToggle" class="tog on" title="Show or hide the inspector">☰</button>
+  </header>
+  <main>
+    <nav id="tools"></nav>
+    <section id="viewer">
+      <canvas id="gl"></canvas>
+      <canvas id="ov"></canvas>
+      <div id="badges"></div>
+      <canvas id="hist" width="180" height="70"></canvas>
+      <div id="polyBar" hidden><button id="polyFinish">Finish shape</button><button id="polyCancel">Cancel</button></div>
+      <div id="toast" hidden></div>
+      <div id="placeholder" hidden><div class="big">📷</div><div id="phTitle"></div><div id="phText"></div><button id="phBtn" hidden></button></div>
+    </section>
+    <aside id="inspector">
+      <div id="tabs"></div>
+      <div id="panel"></div>
+    </aside>
+  </main>
+  <footer id="status">
+    <span id="stSize"></span><span id="stFps"></span>
+    <span class="focus">Focus <span id="focusBar" title="Sharpness of the centre of the image. Turn the focus wheel until the bar reaches its peak. Click to reset the peak."><i></i></span></span>
+    <span id="stCal"></span>
+    <span class="grow"></span>
+    <span id="stCursor"></span>
+    <span id="stTool"></span>
+  </footer>
+</div>
+<dialog id="calDlg">
+  <form method="dialog">
+    <h3>Calibrate</h3>
+    <p id="calMsg"></p>
+    <div class="row"><input id="calLen" inputmode="decimal" placeholder="Length" autocomplete="off">
+      <select id="calUnit"><option>µm</option><option selected>mm</option><option>mil</option><option>in</option></select></div>
+    <input id="calName" placeholder="Profile name (e.g. “Max zoom” or “50×”)" autocomplete="off">
+    <p class="note">Calibration only holds at the magnification and working distance used here — save one profile per zoom setting.</p>
+    <div class="btns"><button value="cancel">Cancel</button><button id="calOk" value="ok" class="primary">Save</button></div>
+  </form>
+</dialog>
+<dialog id="textDlg">
+  <form method="dialog">
+    <h3>Add note</h3>
+    <input id="textVal" placeholder="Label (e.g. “R12 cracked joint”)" autocomplete="off">
+    <div class="btns"><button value="cancel">Cancel</button><button value="ok" class="primary">Add</button></div>
+  </form>
+</dialog>
+<video id="video" playsinline muted hidden></video>
+<input id="fileInput" type="file" accept="image/*" hidden>
+<input id="refInput" type="file" accept="image/*" hidden>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

@@ -22,18 +22,26 @@ final class CameraManager {
     private var input: AVCaptureDeviceInput?
 
     init(processor: FrameProcessor) {
+        #if os(macOS)
         output.videoSettings = [
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
             kCVPixelBufferMetalCompatibilityKey as String: true,
         ]
+        #else
+        output.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
+        #endif
         output.alwaysDiscardsLateVideoFrames = true
         output.setSampleBufferDelegate(processor, queue: processor.queue)
     }
 
     private static func discover() -> [AVCaptureDevice] {
-        AVCaptureDevice.DiscoverySession(
-            deviceTypes: [.external, .builtInWideAngleCamera, .continuityCamera],
-            mediaType: .video, position: .unspecified).devices
+        #if os(macOS)
+        let types: [AVCaptureDevice.DeviceType] = [.external, .builtInWideAngleCamera, .continuityCamera]
+        #else
+        // .external needs iPadOS 17+ and a USB-C iPad; the built-in cameras are listed too.
+        let types: [AVCaptureDevice.DeviceType] = [.external, .builtInWideAngleCamera]
+        #endif
+        return AVCaptureDevice.DiscoverySession(deviceTypes: types, mediaType: .video, position: .unspecified).devices
     }
 
     static func cameras() -> [CameraInfo] {
@@ -63,6 +71,10 @@ final class CameraManager {
                 return
             }
             session.beginConfiguration()
+            #if os(iOS)
+            session.sessionPreset = .inputPriority      // let activeFormat decide the resolution
+            if session.isMultitaskingCameraAccessSupported { session.isMultitaskingCameraAccessEnabled = true }
+            #endif
             if let input { session.removeInput(input); self.input = nil }
             do {
                 let newInput = try AVCaptureDeviceInput(device: device)

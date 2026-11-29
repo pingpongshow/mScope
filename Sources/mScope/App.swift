@@ -1,20 +1,35 @@
 import SwiftUI
 
+#if os(macOS)
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 }
+#endif
 
 @main
 struct MScopeApp: App {
+    #if os(macOS)
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
+    #endif
     @StateObject private var state = AppState()
 
     var body: some Scene {
+        #if os(macOS)
         Window("mScope", id: "main") {
             ContentView().environmentObject(state)
         }
         .defaultSize(width: 1280, height: 800)
-        .commands {
+        .commands { menus }
+        #else
+        WindowGroup {
+            ContentView().environmentObject(state)
+        }
+        .commands { menus }
+        #endif
+    }
+
+    @CommandsBuilder private var menus: some Commands {
+        Group {
             CommandGroup(replacing: .newItem) {
                 Button("Open Image…") { state.openImage() }.keyboardShortcut("o")
             }

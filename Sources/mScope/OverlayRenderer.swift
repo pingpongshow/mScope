@@ -1,4 +1,8 @@
+#if os(macOS)
 import AppKit
+#else
+import UIKit
+#endif
 import CoreGraphics
 
 /// Everything needed to draw overlays and annotations, for both the live view and exported stills.
@@ -18,9 +22,14 @@ enum OverlayRenderer {
     ///   - ui: multiplier for line widths and fonts (1 on screen, larger for big exports).
     static func draw(_ scene: OverlayScene, in cg: CGContext, canvasSize: CGSize,
                      toCanvas: (CGPoint) -> CGPoint, pxScale: CGFloat, ui: CGFloat) {
+        #if os(macOS)
         let prev = NSGraphicsContext.current
         NSGraphicsContext.current = NSGraphicsContext(cgContext: cg, flipped: true)
         defer { NSGraphicsContext.current = prev }
+        #else
+        UIGraphicsPushContext(cg)
+        defer { UIGraphicsPopContext() }
+        #endif
 
         let o = scene.options
         let color = o.cgColor
@@ -186,8 +195,8 @@ enum OverlayRenderer {
     }
 
     private static func text(_ s: String, at p: CGPoint, cg: CGContext, ui: CGFloat, color: CGColor, boxed: Bool) {
-        let font = NSFont.monospacedDigitSystemFont(ofSize: 12 * ui, weight: .semibold)
-        let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor(cgColor: color) ?? .yellow]
+        let font = PlatformFont.monospacedDigitSystemFont(ofSize: 12 * ui, weight: .semibold)
+        let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: platformColor(color)]
         let str = NSAttributedString(string: s, attributes: attrs)
         let size = str.size()
         cg.saveGState()
@@ -228,8 +237,8 @@ enum OverlayRenderer {
 
         cg.saveGState()
         cg.setShadow(offset: .zero, blur: 0, color: nil)
-        let font = NSFont.monospacedDigitSystemFont(ofSize: 12 * ui, weight: .bold)
-        let str = NSAttributedString(string: label, attributes: [.font: font, .foregroundColor: NSColor.white])
+        let font = PlatformFont.monospacedDigitSystemFont(ofSize: 12 * ui, weight: .bold)
+        let str = NSAttributedString(string: label, attributes: [.font: font, .foregroundColor: PlatformColor.white])
         let ts = str.size()
         let bg = CGRect(x: min(x0, x1 - ts.width) - 8 * ui, y: y - ts.height - 8 * ui,
                         width: max(barLen, ts.width) + 16 * ui, height: ts.height + barH + 16 * ui)

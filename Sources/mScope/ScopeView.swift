@@ -6,12 +6,19 @@ import CoreImage.CIFilterBuiltins
 /// Metal-backed live view. Draws the latest processed frame with zoom/pan and display-only
 /// aids (focus peaking, reference comparison), and forwards mouse input to AppState.
 final class ScopeMTKView: MTKView {
+    #if os(iOS)
+    private weak var doubleTap: UITapGestureRecognizer?
+    private weak var twoFingerPan: UIPanGestureRecognizer?
+    private weak var pinch: UIPinchGestureRecognizer?
+    #endif
     weak var state: AppState?
     private let ciContext: CIContext
     private let queue: MTLCommandQueue
     private let lock = NSLock()
     private var latest: CIImage?
+    #if os(macOS)
     private var trackingArea: NSTrackingArea?
+    #endif
     private let srgb = CGColorSpace(name: CGColorSpace.sRGB)!
 
     init(state: AppState) {
@@ -25,7 +32,13 @@ final class ScopeMTKView: MTKView {
         isPaused = true
         enableSetNeedsDisplay = true
         clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 1)
+        #if os(macOS)
         layer?.isOpaque = true
+        #else
+        layer.isOpaque = true
+        isMultipleTouchEnabled = true
+        setupGestures()
+        #endif
     }
 
     required init(coder: NSCoder) { fatalError() }
@@ -33,10 +46,18 @@ final class ScopeMTKView: MTKView {
     /// Called from the capture queue.
     func setImage(_ image: CIImage?) {
         lock.lock(); latest = image; lock.unlock()
-        DispatchQueue.main.async { self.needsDisplay = true }
+        DispatchQueue.main.async { self.requestRedraw() }
     }
 
-    override func draw(_ dirtyRect: NSRect) {
+    func requestRedraw() {
+        #if os(macOS)
+        needsDisplay = true
+        #else
+        setNeedsDisplay()
+        #endif
+    }
+
+    override func draw(_ dirtyRect: CGRect) {
         guard let state, let drawable = currentDrawable, let buffer = queue.makeCommandBuffer() else { return }
         lock.lock(); let frame = latest; lock.unlock()
 
@@ -121,6 +142,7 @@ final class ScopeMTKView: MTKView {
         }
     }
 
+    #if os(macOS)
     // MARK: Input
 
     override var acceptsFirstResponder: Bool { true }
@@ -138,7 +160,7 @@ final class ScopeMTKView: MTKView {
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
         state?.viewSize = newSize
-        needsDisplay = true
+        requestRedraw()
     }
 
     private func point(_ e: NSEvent) -> CGPoint {
@@ -184,8 +206,121 @@ final class ScopeMTKView: MTKView {
         default: super.keyDown(with: e)
         }
     }
+    #else
+
+    // MARK: Input (touch)
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        state?.viewSize = bounds.size
+        setNeedsDisplay()
+    }
+
+    private func setupGestures() {
+        let drag = UIPanGestureRecognizer(target: self, action: #selector(onDrag(_:)))
+        drag.maximumNumberOfTouches = 1
+        let two = UIPanGestureRecognizer(target: self, action: #selector(onTwoFingerPan(_:)))
+        two.minimumNumberOfTouches = 2
+        two.maximumNumberOfTouches = 2
+        two.allowedScrollTypesMask = .all            // trackpad / mouse-wheel scrolling pans
+        let pin = UIPinchGestureRecognizer(target: self, action: #selector(onPinch(_:)))
+        let dbl = UITapGestureRecognizer(target: self, action: #selector(onDoubleTap(_:)))
+        dbl.numberOfTapsRequired = 2
+        let tap = UITapGestureRecognizer(target: self, action: #selector(onTap(_:)))
+        tap.require(toFail: dbl)
+        let hover = UIHoverGestureRecognizer(target: self, action: #selector(onHover(_:)))
+        for g in [drag, two, pin, dbl, tap, hover] as [UIGestureRecognizer] {
+            g.delegate = self
+            addGestureRecognizer(g)
+        }
+        doubleTap = dbl; twoFingerPan = two; pinch = pin
+    }
+
+    private var touchDown: CGPoint?
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if event?.allTouches?.count == 1, let t = touches.first { touchDown = t.location(in: self) }
+        super.touchesBegan(touches, with: event)
+    }
+
+    private static let dragTools: Set<Tool> = [.pan, .line, .rect, .circle, .calibrate]
+
+    /// One finger: drives the active tool. Drag tools draw while dragging; click tools
+    /// (angle, polygon, count, note) preview while dragging and place a point on release.
+    @objc private func onDrag(_ g: UIPanGestureRecognizer) {
+        guard let state else { return }
+        let p = g.location(in: self)
+        let drags = Self.dragTools.contains(state.tool)
+        switch g.state {
+        case .began:
+            if drags {
+                // The recogniser only begins after ~10 pt of travel; start from where the finger landed.
+                state.mouseDown(touchDown ?? p, clicks: 1)
+                state.mouseDragged(p)
+            } else {
+                state.mouseMoved(p)
+            }
+        case .changed:
+            if drags { state.mouseDragged(p) } else { state.mouseMoved(p) }
+        case .ended:
+            if drags { state.mouseUp(p) } else { state.mouseDown(p, clicks: 1) }
+        case .cancelled, .failed:
+            if drags { state.cancelDraft() }
+        default: break
+        }
+    }
+
+    @objc private func onTwoFingerPan(_ g: UIPanGestureRecognizer) {
+        guard let state, g.state == .changed else { return }
+        let t = g.translation(in: self)
+        state.panBy(dx: -t.x, dy: -t.y)
+        g.setTranslation(.zero, in: self)
+    }
+
+    @objc private func onPinch(_ g: UIPinchGestureRecognizer) {
+        guard let state, g.state == .changed else { return }
+        state.zoom(by: g.scale, at: g.location(in: self))
+        g.scale = 1
+    }
+
+    @objc private func onTap(_ g: UITapGestureRecognizer) {
+        guard let state else { return }
+        let p = g.location(in: self)
+        if state.tool == .pan {
+            state.mouseMoved(p)                       // show the pixel readout
+        } else if !Self.dragTools.contains(state.tool) {
+            state.mouseDown(p, clicks: 1)
+        }
+    }
+
+    @objc private func onDoubleTap(_ g: UITapGestureRecognizer) {
+        state?.mouseDown(g.location(in: self), clicks: 2)
+    }
+
+    @objc private func onHover(_ g: UIHoverGestureRecognizer) {
+        guard let state else { return }
+        switch g.state {
+        case .began, .changed: state.mouseMoved(g.location(in: self))
+        default: state.mouseExited()
+        }
+    }
+    #endif
 }
 
+#if os(iOS)
+extension ScopeMTKView: UIGestureRecognizerDelegate {
+    override func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+        if g === doubleTap { return state?.tool == .pan }
+        return true
+    }
+
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        (g === twoFingerPan && other === pinch) || (g === pinch && other === twoFingerPan)
+    }
+}
+#endif
+
+#if os(macOS)
 struct ScopeViewRepresentable: NSViewRepresentable {
     let state: AppState
 
@@ -196,6 +331,21 @@ struct ScopeViewRepresentable: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: ScopeMTKView, context: Context) {
-        nsView.needsDisplay = true
+        nsView.requestRedraw()
     }
 }
+#else
+struct ScopeViewRepresentable: UIViewRepresentable {
+    let state: AppState
+
+    func makeUIView(context: Context) -> ScopeMTKView {
+        let v = ScopeMTKView(state: state)
+        state.scopeView = v
+        return v
+    }
+
+    func updateUIView(_ uiView: ScopeMTKView, context: Context) {
+        uiView.requestRedraw()
+    }
+}
+#endif

@@ -1,0 +1,71 @@
+# Builds the Linux and Windows desktop packages and runs the camera-free self-test on each.
+# Run it from the Actions tab (or `gh workflow run desktop.yml`); it also runs for version tags.
+name: Desktop build and self-test
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults: { run: { working-directory: desktop, shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci --no-audit --no-fund
+      - name: Self-test (development build)
+        run: npx electron . --selftest "$RUNNER_TEMP/dev"
+      - name: Package (installer, portable; x64 and arm64)
+        run: npm run dist:win
+      - name: Self-test (packaged app)
+        run: ./dist/win-unpacked/mScope.exe --selftest "$RUNNER_TEMP/packaged"
+      - name: Show results
+        if: always()
+        run: cat "$RUNNER_TEMP/dev/log.txt" "$RUNNER_TEMP/packaged/log.txt" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-selftest
+          path: |
+            ${{ runner.temp }}/dev
+            ${{ runner.temp }}/packaged
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mScope-windows
+          path: desktop/dist/*.exe
+
+  linux:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: desktop } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci --no-audit --no-fund
+      - name: Package (AppImage, deb; x64 and arm64)
+        run: npm run dist:linux
+      - name: Install the .deb and self-test it
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb ./dist/mScope-1.0.0-linux-amd64.deb
+          xvfb-run -a -s "-screen 0 1400x900x24" /opt/mScope/mscope --no-sandbox --selftest "$RUNNER_TEMP/packaged"
+      - name: Show results
+        if: always()
+        run: cat "$RUNNER_TEMP/packaged/log.txt" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-selftest
+          path: ${{ runner.temp }}/packaged
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mScope-linux
+          path: |
+            desktop/dist/*.AppImage
+            desktop/dist/*.deb

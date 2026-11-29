@@ -2,6 +2,12 @@ import SwiftUI
 import AVFoundation
 import CoreImage
 import UniformTypeIdentifiers
+#if os(iOS)
+import UIKit
+import Photos
+#endif
+
+enum ImportPurpose { case open, reference }
 
 /// High-frequency readouts, kept separate so they don't re-render the whole UI.
 final class LiveStats: ObservableObject {
@@ -59,8 +65,27 @@ final class AppState: ObservableObject {
     var viewSize = CGSize(width: 800, height: 600)
     @Published var focusPeaking = false { didSet { redraw() } }
     @Published var showHistogram = true
-    @Published var showInspector = true
-    @Published var alwaysOnTop = false { didSet { NSApp.windows.forEach { $0.level = alwaysOnTop ? .floating : .normal } } }
+    @Published var showInspector = AppState.inspectorInitiallyShown
+    @Published var alwaysOnTop = false {
+        didSet {
+            #if os(macOS)
+            NSApp.windows.forEach { $0.level = alwaysOnTop ? .floating : .normal }
+            #endif
+        }
+    }
+
+    // File import (iPad uses the system document picker, presented by ContentView).
+    @Published var showImporter = false
+    var importPurpose = ImportPurpose.open
+
+    #if os(iOS)
+    @Published var saveToPhotos = UserDefaults.standard.bool(forKey: "saveToPhotos") {
+        didSet { UserDefaults.standard.set(saveToPhotos, forKey: "saveToPhotos") }
+    }
+    static var inspectorInitiallyShown: Bool { UIScreen.main.bounds.width > UIScreen.main.bounds.height }
+    #else
+    static let inspectorInitiallyShown = true
+    #endif
 
     // Overlays & measurement
     @Published var overlay = OverlayOptions() { didSet { save() } }
@@ -103,9 +128,14 @@ final class AppState: ObservableObject {
     // MARK: Lifecycle
 
     init() {
+        #if os(macOS)
         let pictures = FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask).first
             ?? FileManager.default.homeDirectoryForCurrentUser
         saveFolder = pictures.appendingPathComponent("mScope", isDirectory: true)
+        #else
+        // The app's Documents folder, visible in Files under "On My iPad › mScope".
+        saveFolder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        #endif
 
         if let data = UserDefaults.standard.data(forKey: "state"),
            let p = try? JSONDecoder().decode(Persisted.self, from: data) {
@@ -116,7 +146,9 @@ final class AppState: ObservableObject {
             stillFormat = p.stillFormat
             videoCodec = p.videoCodec
             burnOverlays = p.burnOverlays
+            #if os(macOS)
             if let f = p.saveFolder { saveFolder = URL(fileURLWithPath: f, isDirectory: true) }
+            #endif
             lastCamera = p.lastCamera
             modeID = p.modeID
             timelapseInterval = p.timelapseInterval
@@ -188,7 +220,7 @@ final class AppState: ObservableObject {
         if let data = try? JSONEncoder().encode(p) { UserDefaults.standard.set(data, forKey: "state") }
     }
 
-    func redraw() { scopeView?.needsDisplay = true }
+    func redraw() { scopeView?.requestRedraw() }
 
     func showToast(_ message: String) {
         toast = message
@@ -259,13 +291,19 @@ final class AppState: ObservableObject {
     func openImage(_ url: URL? = nil) {
         var target = url
         if target == nil {
+            #if os(macOS)
             let panel = NSOpenPanel()
             panel.allowedContentTypes = [.image]
             panel.directoryURL = saveFolder
             guard panel.runModal() == .OK else { return }
             target = panel.url
+            #else
+            importPurpose = .open
+            showImporter = true
+            return
+            #endif
         }
-        guard let target, let img = CIImage(contentsOf: target, options: [.applyOrientationProperty: true]),
+        guard let target, let img = loadImage(target),
               let pb = processor.pixelBuffer(from: img) else { showToast("Could not open image"); return }
         selectCamera(nil)
         annotations.removeAll()
@@ -363,7 +401,11 @@ final class AppState: ObservableObject {
     }
 
     func zoomActualPixels() {
+        #if os(macOS)
         let backing = NSScreen.main?.backingScaleFactor ?? 2
+        #else
+        let backing = scopeView?.contentScaleFactor ?? 2
+        #endif
         zoom = max(1, (1 / backing) / geometry.fitScale)
         redraw()
     }
@@ -472,8 +514,11 @@ final class AppState: ObservableObject {
 
     func mouseExited() { stats.cursor = "" }
 
-    func finishPolygon() {
+    /// `closing` is used by the on-screen Finish button, where the trailing preview point
+    /// duplicates the last placed point.
+    func finishPolygon(closing: Bool = false) {
         guard var d = draft, d.kind == .polygon else { return }
+        _ = closing
         d.points.removeLast()
         if d.points.count >= 2, let last = d.points.last, Annotation.dist(last, d.points[d.points.count - 2]) < 0.5 {
             d.points.removeLast()
@@ -582,6 +627,9 @@ final class AppState: ObservableObject {
         if write(cg, to: url) {
             lastSavedURL = url
             showToast("Saved \(url.lastPathComponent)")
+            #if os(iOS)
+            if saveToPhotos { addToPhotos(url, video: false) }
+            #endif
         } else {
             showToast("Could not save image")
         }
@@ -589,12 +637,17 @@ final class AppState: ObservableObject {
 
     func copyStill() {
         guard let cg = renderedStill() else { showToast("No image to copy"); return }
+        #if os(macOS)
         let pb = NSPasteboard.general
         pb.clearContents()
         pb.writeObjects([NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))])
+        #else
+        UIPasteboard.general.image = UIImage(cgImage: cg)
+        #endif
         showToast("Copied to clipboard")
     }
 
+    #if os(macOS)
     func chooseSaveFolder() {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
@@ -611,6 +664,55 @@ final class AppState: ObservableObject {
 
     func revealLastSaved() {
         if let url = lastSavedURL { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+    }
+    #else
+    /// Opens the Files app at the app's Documents folder.
+    func openSaveFolder() {
+        guard ensureFolder(saveFolder), let url = URL(string: "shareddocuments://" + saveFolder.path) else { return }
+        UIApplication.shared.open(url)
+    }
+
+    func revealLastSaved() { openSaveFolder() }
+
+    func addToPhotos(_ url: URL, video: Bool) {
+        PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
+            guard status == .authorized || status == .limited else {
+                DispatchQueue.main.async { self.showToast("Photos access is off — saved to Files only") }
+                return
+            }
+            PHPhotoLibrary.shared().performChanges({
+                if video {
+                    PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: url)
+                } else {
+                    PHAssetChangeRequest.creationRequestForAssetFromImage(atFileURL: url)
+                }
+            }) { ok, _ in
+                if !ok { DispatchQueue.main.async { self.showToast("Could not add to Photos — saved to Files only") } }
+            }
+        }
+    }
+    #endif
+
+    private func loadImage(_ url: URL) -> CIImage? {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return CIImage(data: data, options: [.applyOrientationProperty: true])
+    }
+
+    /// Result of the iPad document picker.
+    func handleImport(_ result: Result<URL, Error>) {
+        guard case .success(let url) = result else { return }
+        switch importPurpose {
+        case .open: openImage(url)
+        case .reference: setReference(from: url)
+        }
+    }
+
+    private func setReference(from url: URL) {
+        guard let img = loadImage(url) else { showToast("Could not open image"); return }
+        referenceImage = img
+        if compareMode == .off { compareMode = .blend }
     }
 
     // MARK: Video & time-lapse
@@ -672,6 +774,9 @@ final class AppState: ObservableObject {
                 if let url {
                     self?.lastSavedURL = url
                     self?.showToast("Saved \(url.lastPathComponent) (\(frames) frames)")
+                    #if os(iOS)
+                    if self?.saveToPhotos == true { self?.addToPhotos(url, video: true) }
+                    #endif
                 } else {
                     self?.showToast("Recording was empty — nothing saved")
                 }
@@ -682,14 +787,15 @@ final class AppState: ObservableObject {
     // MARK: Compare
 
     func loadReference() {
+        #if os(macOS)
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.image]
         panel.directoryURL = saveFolder
-        if panel.runModal() == .OK, let url = panel.url,
-           let img = CIImage(contentsOf: url, options: [.applyOrientationProperty: true]) {
-            referenceImage = img
-            if compareMode == .off { compareMode = .blend }
-        }
+        if panel.runModal() == .OK, let url = panel.url { setReference(from: url) }
+        #else
+        importPurpose = .reference
+        showImporter = true
+        #endif
     }
 
     func useCurrentAsReference() {
@@ -719,17 +825,23 @@ final class AppState: ObservableObject {
             let text = "\"" + a.text.replacingOccurrences(of: "\"", with: "\"\"") + "\""
             rows.append("\(i + 1),\(type),\(length),\(lu),\(area),\(au),\(angle),\(text),\(pts)")
         }
+        let name = "mScope_measurements_\(timestamp()).csv"
+        #if os(macOS)
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.commaSeparatedText]
-        panel.nameFieldStringValue = "mScope_measurements_\(timestamp()).csv"
+        panel.nameFieldStringValue = name
         panel.directoryURL = saveFolder
-        if panel.runModal() == .OK, let url = panel.url {
-            do {
-                try rows.joined(separator: "\n").write(to: url, atomically: true, encoding: .utf8)
-                showToast("Exported \(url.lastPathComponent)")
-            } catch {
-                showToast("Export failed")
-            }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        #else
+        guard ensureFolder(saveFolder) else { return }
+        let url = saveFolder.appendingPathComponent(name)
+        #endif
+        do {
+            try rows.joined(separator: "\n").write(to: url, atomically: true, encoding: .utf8)
+            lastSavedURL = url
+            showToast("Exported \(url.lastPathComponent)")
+        } catch {
+            showToast("Export failed")
         }
     }
 }

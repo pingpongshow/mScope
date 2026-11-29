@@ -4,23 +4,11 @@ struct ContentView: View {
     @EnvironmentObject var state: AppState
 
     var body: some View {
-        VStack(spacing: 0) {
-            TopBar()
-            Divider()
-            HStack(spacing: 0) {
-                ToolStrip()
-                Divider()
-                ViewerArea()
-                if state.showInspector {
-                    Divider()
-                    InspectorView().frame(width: 300)
-                }
-            }
-            Divider()
-            StatusBar(stats: state.stats)
-        }
-        .frame(minWidth: 980, minHeight: 620)
+        layout
         .onAppear { state.startup() }
+        #if os(iOS)
+        .fileImporter(isPresented: $state.showImporter, allowedContentTypes: [.image]) { state.handleImport($0) }
+        #endif
         .sheet(isPresented: Binding(get: { state.pendingCalibrationPixels != nil },
                                     set: { if !$0 { state.pendingCalibrationPixels = nil } })) {
             CalibrationSheet()
@@ -32,19 +20,86 @@ struct ContentView: View {
     }
 }
 
+extension ContentView {
+    #if os(macOS)
+    private var layout: some View {
+        VStack(spacing: 0) {
+            TopBar()
+            Divider()
+            HStack(spacing: 0) {
+                ToolStrip()
+                Divider()
+                ViewerArea()
+                if state.showInspector {
+                    Divider()
+                    InspectorView().frame(width: Metrics.inspectorW)
+                }
+            }
+            Divider()
+            StatusBar(stats: state.stats)
+        }
+        .frame(minWidth: 980, minHeight: 620)
+    }
+    #else
+    /// Wide (landscape) puts the inspector beside the image; narrow (portrait, Split View) puts it underneath.
+    private var layout: some View {
+        GeometryReader { geo in
+            let wide = geo.size.width >= 900
+            VStack(spacing: 0) {
+                TopBar()
+                Divider()
+                HStack(spacing: 0) {
+                    ToolStrip()
+                    Divider()
+                    ViewerArea()
+                    if state.showInspector && wide {
+                        Divider()
+                        InspectorView().frame(width: Metrics.inspectorW)
+                    }
+                }
+                if state.showInspector && !wide {
+                    Divider()
+                    InspectorView().frame(height: min(400, geo.size.height * 0.42))
+                }
+                Divider()
+                StatusBar(stats: state.stats)
+            }
+        }
+    }
+    #endif
+}
+
 // MARK: - Top bar
 
 struct TopBar: View {
     @EnvironmentObject var state: AppState
 
     var body: some View {
+        #if os(macOS)
+        bar
+            .padding(.horizontal, 10).padding(.vertical, 7)
+            .background(.bar)
+        #else
+        ScrollView(.horizontal, showsIndicators: false) {
+            bar.buttonStyle(.bordered)
+                .padding(.horizontal, 10).padding(.vertical, 7)
+        }
+        .background(.bar)
+        #endif
+    }
+
+    private var bar: some View {
         HStack(spacing: 10) {
+            #if os(iOS)
+            Button { state.openImage() } label: { Image(systemName: "photo.on.rectangle") }
+                .help("Open an image from Files")
+            #endif
             Picker("", selection: Binding(get: { state.selectedCamera ?? "" },
                                           set: { state.selectCamera($0.isEmpty ? nil : $0) })) {
                 Text(state.fileSourceName.map { "Image: \($0)" } ?? "No camera (released)").tag("")
                 ForEach(state.cameras) { c in Text(c.name).tag(c.id) }
             }
-            .labelsHidden().frame(width: 190)
+            .labelsHidden().lineLimit(1).frame(width: 190)
             .help("Camera / microscope. Choose “No camera” to release the device for other apps.")
 
             if state.formats.count > 1 {
@@ -109,8 +164,6 @@ struct TopBar: View {
             Toggle(isOn: $state.showInspector) { Image(systemName: "sidebar.right") }
                 .toggleStyle(.button).help("Show or hide the inspector")
         }
-        .padding(.horizontal, 10).padding(.vertical, 7)
-        .background(.bar)
     }
 
     private func toggle(_ icon: String, _ binding: Binding<Bool>, _ help: String) -> some View {
@@ -131,7 +184,7 @@ struct ToolStrip: View {
         VStack(spacing: 4) {
             ForEach(Tool.allCases) { t in
                 Button { state.tool = t } label: {
-                    Image(systemName: t.icon).font(.system(size: 15)).frame(width: 30, height: 28)
+                    Image(systemName: t.icon).font(.system(size: Metrics.toolW / 2)).frame(width: Metrics.toolW, height: Metrics.toolH)
                         .background(state.tool == t ? Color.accentColor.opacity(0.3) : .clear, in: RoundedRectangle(cornerRadius: 6))
                         .contentShape(Rectangle())
                 }
@@ -139,12 +192,12 @@ struct ToolStrip: View {
                 if t == .pan || t == .text { Divider().frame(width: 24) }
             }
             Spacer()
-            Button { state.undoAnnotation() } label: { Image(systemName: "arrow.uturn.backward").frame(width: 30, height: 26) }
+            Button { state.undoAnnotation() } label: { Image(systemName: "arrow.uturn.backward").frame(width: Metrics.toolW, height: Metrics.toolH - 2) }
                 .buttonStyle(.plain).help("Undo last measurement (⌘Z)").disabled(state.annotations.isEmpty && state.draft == nil)
-            Button { state.annotations.removeAll(); state.draft = nil } label: { Image(systemName: "trash").frame(width: 30, height: 26) }
+            Button { state.annotations.removeAll(); state.draft = nil } label: { Image(systemName: "trash").frame(width: Metrics.toolW, height: Metrics.toolH - 2) }
                 .buttonStyle(.plain).help("Clear all measurements").disabled(state.annotations.isEmpty)
         }
-        .padding(.vertical, 8).frame(width: 42)
+        .padding(.vertical, 8).frame(width: Metrics.stripW)
         .background(.bar)
     }
 }
@@ -179,6 +232,17 @@ struct ViewerArea: View {
                     if state.showHistogram && state.cameraActive { HistogramView(stats: state.stats) }
                 }
                 Spacer()
+                #if os(iOS)
+                if let d = state.draft, d.kind == .polygon || d.kind == .angle {
+                    HStack(spacing: 12) {
+                        if d.kind == .polygon {
+                            Button("Finish shape") { state.finishPolygon(closing: true) }.buttonStyle(.borderedProminent)
+                        }
+                        Button("Cancel") { state.cancelDraft() }.buttonStyle(.bordered)
+                    }
+                    .padding(8).background(.ultraThinMaterial, in: Capsule())
+                }
+                #endif
                 if let toast = state.toast {
                     Text(toast).font(.callout).padding(.horizontal, 12).padding(.vertical, 7)
                         .background(.black.opacity(0.75), in: Capsule()).foregroundStyle(.white)
@@ -206,7 +270,11 @@ struct ViewerArea: View {
                 Text("Allow mScope in System Settings → Privacy & Security → Camera, then reopen the app.")
                     .foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 360)
                 Button("Open Privacy Settings") {
+                    #if os(macOS)
                     NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera")!)
+                    #else
+                    if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                    #endif
                 }
             } else {
                 Text(state.cameraMessage ?? (state.cameras.isEmpty ? "No camera found" : "No camera selected")).font(.title3)
@@ -273,6 +341,14 @@ struct StatusBar: View {
     @ObservedObject var stats: LiveStats
 
     var body: some View {
+        #if os(macOS)
+        row
+        #else
+        ScrollView(.horizontal, showsIndicators: false) { row }.background(.bar)
+        #endif
+    }
+
+    private var row: some View {
         HStack(spacing: 14) {
             Text(verbatim: "\(Int(state.imageSize.width)) × \(Int(state.imageSize.height))")
             Text(state.fileSourceName != nil ? "image file" : state.cameraActive ? String(format: "%.0f fps", stats.fps) : "—")
@@ -333,6 +409,9 @@ struct CalibrationSheet: View {
                 .fixedSize(horizontal: false, vertical: true)
             HStack {
                 TextField("Length", text: $length).frame(width: 110)
+                    #if os(iOS)
+                    .keyboardType(.decimalPad).textFieldStyle(.roundedBorder)
+                    #endif
                 Picker("", selection: $unit) { ForEach(LengthUnit.allCases) { Text($0.rawValue).tag($0) } }
                     .labelsHidden().frame(width: 80)
             }

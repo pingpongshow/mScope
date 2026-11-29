@@ -1,4 +1,6 @@
-import AppKit
+import SwiftUI
+import ImageIO
+import UniformTypeIdentifiers
 
 /// Developer check: `mScope --open image.png --selftest outDir` runs the pipeline, overlay,
 /// still and video paths against a file and writes the results to outDir, then quits.
@@ -15,8 +17,11 @@ extension AppState {
         func shot(_ name: String) {
             if let cg = self.processor.currentImage() {
                 let img = self.burnOverlays ? OverlayRenderer.burn(self.scene, into: cg) : cg
-                let rep = NSBitmapImageRep(cgImage: img)
-                try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent(name + ".png"))
+                if let d = CGImageDestinationCreateWithURL(dir.appendingPathComponent(name + ".png") as CFURL,
+                                                           UTType.png.identifier as CFString, 1, nil) {
+                    CGImageDestinationAddImage(d, img, nil)
+                    CGImageDestinationFinalize(d)
+                }
                 log.append("\(name): \(cg.width)x\(cg.height)")
             } else {
                 log.append("\(name): NO IMAGE")
@@ -70,10 +75,12 @@ extension AppState {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                             log.append("toast: \(self.toast ?? "-")  last: \(self.lastSavedURL?.lastPathComponent ?? "-")")
                             log.append(String(format: "fps %.1f focus %.2f hist %d cursor-ok", self.stats.fps, self.stats.focus, self.stats.histogram.count))
+                            #if os(macOS)
                             if let v = NSApp.windows.first?.contentView, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) {
                                 v.cacheDisplay(in: v.bounds, to: rep)
                                 try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent("ui.png"))
                             }
+                            #endif
                             try? log.joined(separator: "\n").write(to: dir.appendingPathComponent("log.txt"), atomically: true, encoding: .utf8)
                             exit(0)
                         }

@@ -1,3 +1,4 @@
 .build/
 mScope.app/
 .DS_Store
+mScope.xcodeproj/

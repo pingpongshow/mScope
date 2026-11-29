@@ -159,8 +159,10 @@ struct OverlayTab: View {
             Toggle("Focus peaking", isOn: $state.focusPeaking)
                 .help("Highlights the sharpest edges in red so you can see what is in focus")
             Toggle("Histogram", isOn: $state.showHistogram)
+            #if os(macOS)
             Toggle("Keep window on top", isOn: $state.alwaysOnTop)
                 .help("Handy when soldering or working alongside a datasheet")
+            #endif
         }
 
         PanelSection(title: "Guides") {
@@ -267,11 +269,23 @@ struct CaptureTab: View {
 
     var body: some View {
         PanelSection(title: "Save to") {
+            #if os(macOS)
             Text(state.saveFolder.path).font(.caption).lineLimit(2).truncationMode(.middle).textSelection(.enabled)
             HStack {
                 Button("Choose…") { state.chooseSaveFolder() }
                 Button("Open folder") { state.openSaveFolder() }
             }.controlSize(.small)
+            #else
+            Text("Files app › On My iPad › mScope").font(.caption)
+            HStack {
+                Button("Open in Files") { state.openSaveFolder() }
+                if let url = state.lastSavedURL {
+                    ShareLink(item: url) { Label("Share last", systemImage: "square.and.arrow.up") }
+                }
+            }
+            Toggle("Also add to Photos", isOn: $state.saveToPhotos)
+                .help("Stills and videos are copied into your Photos library as well")
+            #endif
         }
 
         PanelSection(title: "Stills") {

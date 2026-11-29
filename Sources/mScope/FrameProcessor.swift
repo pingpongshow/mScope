@@ -2,6 +2,7 @@ import AVFoundation
 import CoreImage
 import CoreImage.CIFilterBuiltins
 import Metal
+import QuartzCore
 
 struct FrameStats {
     var fps: Double?
