@@ -14,6 +14,7 @@
   <img alt="Swift" src="https://img.shields.io/badge/Swift-5-f05138">
   <img alt="Electron" src="https://img.shields.io/badge/Electron-39-47848f">
   <img alt="Kotlin" src="https://img.shields.io/badge/Kotlin-2.0-7f52ff">
+  <a href="LICENSE.md"><img alt="License" src="https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-lightgrey"></a>
 </p>
 
 <p align="center">
@@ -241,5 +242,11 @@ calibration and measurements agree across platforms.
 
 ## License
 
-No license has been chosen; all rights reserved. The bundled mp4-muxer library is MIT-licensed (see
-`web/vendor/`).
+mScope is source-available under the [PolyForm Noncommercial License 1.0.0](LICENSE.md). You may use, modify and share
+it for any noncommercial purpose, including personal, hobby, educational and research use. Commercial use is not
+permitted.
+
+Required Notice: Copyright (c) 2026 pingpongshow (https://github.com/pingpongshow/mScope)
+
+The bundled [mp4-muxer](https://github.com/Vanilagy/mp4-muxer) library is MIT-licensed; see
+`web/vendor/mp4-muxer.LICENSE`.
